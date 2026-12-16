@@ -1,0 +1,158 @@
+/*
+ * Application shell.
+ *
+ * Element Plus ships component styles only, so the font, the page background
+ * and the frame are set up here. The dark theme is Element Plus' own
+ * dark/css-vars.css, activated by the `dark` class on <html>.
+ * Everything inside the pages is stock Element Plus.
+ */
+body {
+  margin: 0;
+  font-family: var(--el-font-family);
+  background: var(--el-bg-color-page);
+  color: var(--el-text-color-primary);
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--el-border-color);
+}
+
+.app-header .app-spacer { flex: 1; }
+
+.app-brand {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.app-main { padding: 24px; }
+
+/* The sign-in, consent and device pages are a single centred column. */
+.app-narrow {
+  max-width: 460px;
+  margin: 0 auto;
+}
+
+/* A button rendered as a link must not keep the browser's underline. */
+a.el-button { text-decoration: none; }
+
+/*
+ * A provider that ships its own button artwork (QQ Connect requires the
+ * official image) is rendered as that image. It is scaled down to the height
+ * of a normal button so a large asset cannot take the page over.
+ */
+.auth-provider-logo {
+  display: inline-flex;
+  justify-content: center;
+  line-height: 0;
+  text-decoration: none;
+}
+
+.auth-provider-logo img {
+  max-height: 36px;
+  max-width: 100%;
+}
+
+/*
+ * Element Plus paints a divider label with --el-bg-color, but cards and
+ * `border-card` tab bodies sit on --el-bg-color-overlay, so in dark mode the
+ * label shows up as a lighter box. Match the surface it sits on.
+ */
+.el-card .el-divider__text,
+.el-tabs--border-card .el-divider__text {
+  background-color: var(--el-bg-color-overlay);
+}
+
+/*
+ * The QQ-bot login code. It is read off this screen and typed into a chat, so it
+ * is the largest thing on the page, set in a fixed-width face (0/O and 1/l must
+ * not be confusable), selectable in one tap, and surrounded by its status and a
+ * live countdown.
+ */
+.login-code {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+  background-color: var(--el-fill-color-light);
+  text-align: center;
+}
+
+.login-code__hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+
+.login-code__hint--muted { margin-top: 10px; }
+
+.login-code__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.login-code__value {
+  flex: 0 1 auto;
+  /* One tap selects the whole code, so it can be copied even without the button. */
+  user-select: all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.15;
+  word-break: break-all;
+  color: var(--el-text-color-primary);
+  /* Dimmed by default: bright only while the robot has not read the code yet
+     (see `.login-code.is-pending`), because in every other state the panel is
+     about the chat, or about starting over. */
+  opacity: 0.4;
+}
+
+.login-code__copy { flex: 0 0 auto; }
+
+.login-code__meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.login-code__left {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-secondary);
+}
+
+/* The last minute is worth pointing out. */
+.login-code__left.is-urgent { color: var(--el-color-danger); font-weight: 600; }
+
+/*
+ * The code is the thing to act on only while the robot has not read it
+ * (`pending`) — `verifying` hides it outright (see the view), and every other
+ * state keeps it as a dim record of what the code was.
+ */
+.login-code.is-pending .login-code__value { opacity: 1; }
+
+.login-code.is-verifying .login-code__hint {
+  color: var(--el-color-warning);
+  font-weight: 600;
+}
+
+/*
+ * On a phone the code and the copy button do not fit side by side: the code is
+ * what must stay on one line, so the button moves under it and gets the full
+ * width (which is also easier to hit with a thumb).
+ */
+@media (max-width: 520px) {
+  .login-code__row { flex-direction: column; gap: 10px; }
+  .login-code__value { font-size: 30px; letter-spacing: 0.12em; }
+  .login-code__copy { width: 100%; }
+}

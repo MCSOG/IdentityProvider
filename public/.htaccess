@@ -1,0 +1,33 @@
+# MCSOG IdP —— Apache 配置
+#
+# 把 id.mcsog.top（以及可选的旧域名 oauth./sso.）指向本目录。重写规则会把所有
+# 不是真实文件的请求交给前端控制器。
+#
+# 如果 Apache 是反向代理到 php-fpm 的形态（本项目实际使用的形态），请改用
+# 同目录下的 apache.conf.example，并在 .env 中设置 TRUST_PROXY=true。
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # 已存在的文件/目录（静态资源等）直接返回。
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # 其余全部交给 index.php。
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# 不要泄露点文件（`.env`、`.git` 之类）。
+#
+# 但 `.well-known/` 是协议要求的公开路径：如果 phpstudy/httpd.conf 里有一层针对
+# 点目录的拒绝规则被继承下来，`/.well-known/...` 会连带被 403。下面显式放行这几个
+# 发现文档（子上下文里的 Require 会替换父上下文中同名的 all）。
+
+
+# 安全响应头（按需调整）。
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

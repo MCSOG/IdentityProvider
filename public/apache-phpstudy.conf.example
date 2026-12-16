@@ -1,0 +1,160 @@
+# ===========================================================================
+# MCSOG ID —— phpstudy（Windows + Apache 直接托管 PHP）虚拟主机
+# ===========================================================================
+#
+# phpstudy 的形态和同目录的 apache.conf.example 不同：PHP 由本机的 Apache
+# 直接托管（`php8apache2_4.dll` 模块方式，或本机 php-cgi 的 FastCGI 方式），
+# 不是"Apahe 反代到另一台 php-fpm"。这带来两个必须记住的差别：
+#
+#   1. PHP 能看到访客的真实 `HTTPS` 与 `REMOTE_ADDR`，所以 .env 里
+#      `TRUST_PROXY` 必须是 **false**。设成 true 反而会让应用去信一个
+#      没人填的 `X-Forwarded-For`，把访客地址与限流桶搞错。
+#      （判断依据不是"是不是 Apache"，而是 PHP 与访客之间有没有一层代理：
+#        本机模块 / 本机 php-cgi → false；Apache 反代到别处的 php-fpm → true。）
+#   2. 路径是 Windows 的，`vhosts.conf` 里用正斜杠；不需要任何 `ProxyPassMatch`。
+#
+# 放置：把下面整块加到 phpstudy 的 vhosts 文件里，例如
+#       phpstudy_pro\Extensions\Apache2.4.5x\conf\vhosts\mcsog-idp.conf
+#       （httpd.conf 里由 `Include conf/vhosts/*.conf` 引入）
+#       也可以先在界面「网站 → 创建网站」建站，再把它生成的块换成下面这份。
+#
+# 需要打开的模块（phpstudy 默认大多已开）：
+#   LoadModule rewrite_module modules/mod_rewrite.so
+#   LoadModule headers_module modules/mod_headers.so
+#   LoadModule deflate_module modules/mod_deflate.so
+#   PHP 模块与 AddType application/x-httpd-php .php 由 phpstudy 自己维护。
+#
+# ⚠ `php8apache2_4.dll` 只随 **TS（线程安全）** 版 PHP 提供。如果你手动换上的
+#   是 NTS 包，就只能用 php-cgi/FastCGI 方式（phpstudy 界面里切换 PHP 模式），
+#   本文件的其余部分照用，只是别去加载 php_module。
+#
+# 本机测试（域名和证书都还没有）时：
+#   1. 在 C:\Windows\System32\drivers\etc\hosts 加一行
+#        127.0.0.1  id.example.com
+#   2. .env 里把 `SESSION_COOKIE_SECURE` 设成 `0`（http 下浏览器不会回传带
+#      Secure 的 Cookie，否则表现为"登录后马上又跳回登录页"）；
+#   3. `APP_URL` 写 `http://id.example.com`。拿到证书后改回 https 并把这一项删掉。
+
+<VirtualHost *:80>
+    ServerName id.example.com
+
+    # ⚠ 必须是 .../public，不是项目根目录。
+    DocumentRoot "D:/phpstudy_pro/WWW/idp/public"
+    DirectoryIndex index.php
+
+    <Directory "D:/phpstudy_pro/WWW/idp/public">
+        Require all granted
+        # 重写规则写在下面，因此不需要 .htaccess。
+        # 若改成 AllowOverride All，则生效的是 public/.htaccess 里的同一套规则
+        #（两者不叠加，.htaccess 会盖掉本段）。
+        AllowOverride None
+        Options -Indexes -MultiViews
+
+        <IfModule mod_rewrite.c>
+            RewriteEngine On
+            # 真实存在的文件（静态资源、install.php…）原样返回。
+            RewriteCond %{REQUEST_FILENAME} -f [OR]
+            RewriteCond %{REQUEST_FILENAME} -d
+            RewriteRule ^ - [L]
+            # 其余全部交给前端控制器。
+            RewriteRule ^ index.php [L]
+        </IfModule>
+    </Directory>
+
+    # 点文件与 SQL/文档不外泄。src/、views/、storage/、database/ 本来就在
+    # DocumentRoot 之外（所以 .env 也拿不到），这里只是兜底。
+    <FilesMatch "^\.|\.(sql|md)$">
+        Require all denied
+    </FilesMatch>
+    RedirectMatch 404 ^/(src|views|database|docs|storage)(/|$)
+
+    <IfModule mod_headers.c>
+        # 直接暴露给访客时清空客户端可能伪造的代理 IP 头（配合 .env 中 TRUST_PROXY=false）；
+        # 若前方另有反向代理/CDN 并开启 TRUST_PROXY=true，请在边缘代理层覆盖/剥离不可信客户端头。
+        RequestHeader unset CF-Connecting-IP
+        RequestHeader unset X-Forwarded-For
+        RequestHeader unset X-Real-IP
+
+        Header always set X-Content-Type-Options "nosniff"
+        Header always set X-Frame-Options "DENY"
+        Header always set Referrer-Policy "strict-origin-when-cross-origin"
+        # CSP 里有两处刻意的例外：
+        #   1. `script-src 'unsafe-eval'`：前端使用无构建的 `vue.global.prod.js`
+        #      在浏览器运行时编译模板（底层调用 `new Function()`），去掉它会导致所有 Vue 页面失效；
+        #   2. `style-src 'unsafe-inline'`：Element Plus 会在组件上输出内联 style 属性。
+        Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval' https://jsd.onmicrosoft.cn; style-src 'self' 'unsafe-inline' https://jsd.onmicrosoft.cn; img-src 'self' data: https:; font-src 'self' data: https://jsd.onmicrosoft.cn; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        Header always unset X-Powered-By
+
+        <Location /assets/>
+            Header set Cache-Control "public, max-age=86400"
+        </Location>
+    </IfModule>
+
+    <IfModule mod_deflate.c>
+        AddOutputFilterByType DEFLATE text/css application/javascript application/json
+    </IfModule>
+
+    ErrorLog  "D:/phpstudy_pro/Extensions/Apache2.4.5x/logs/mcsog-idp-error.log"
+    CustomLog "D:/phpstudy_pro/Extensions/Apache2.4.5x/logs/mcsog-idp-access.log" combined
+</VirtualHost>
+
+# ---------------------------------------------------------------------------
+# 上生产（https）
+# ---------------------------------------------------------------------------
+# 让 phpstudy 界面给这个站点绑定证书（它会把 SSLEngine/SSLCertificateFile 几行
+# 写进 vhosts 文件），然后：
+#
+#   * 把上面整块复制成 <VirtualHost *:443>，并在 <Directory> 段之前加证书：
+#
+#         certbot certonly --webroot -w D:/phpstudy_pro/WWW/idp/public -d id.example.com
+#
+#         SSLEngine on
+#         SSLCertificateFile    "D:/phpstudy_pro/Extensions/…/id.example.com-chain.pem"
+#         SSLCertificateKeyFile "D:/phpstudy_pro/Extensions/…/id.example.com.key"
+#
+#     证书链写进 SSLCertificateFile 即可（Apache 2.4.8 起不需要 SSLCertificateChainFile）。
+#
+#     查一张证书到底带了哪些名字（用 phpstudy 自带的或 Git 附带的 openssl）：
+#
+#         openssl x509 -in "<…-chain.pem>" -noout -ext subjectAltName
+#
+#   * 443 块里补上 HSTS（http 块里不要加）：
+#
+#         Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
+#
+#   * 80 块里加一条跳转，位置在 <Directory> 段之后：
+#
+#         RewriteEngine On
+#         RewriteCond %{REQUEST_URI} !^/\.well-known/
+#         RewriteRule ^ https://%{SERVER_NAME}%{REQUEST_URI} [R=301,L]
+#
+#   * 回到 .env：APP_URL 改成 https，删掉 SESSION_COOKIE_SECURE（让它按 APP_URL
+#     自动判断）。
+
+# ---------------------------------------------------------------------------
+# 方式二：本机 php-cgi / FastCGI —— NTS 版 PHP 只能这样跑
+# ---------------------------------------------------------------------------
+# `php8apache2_4.dll` 只随 **TS** 版提供。手动升级时如果换上的包是 NTS（php.net 的
+# `php-8.4.x-nts-Win32-vs17-x64` 就是），就只能让 Apache 通过 mod_fcgid 把请求交给
+# 本机的 php-cgi.exe。把上面那份 <VirtualHost> **整块照抄**，只改下面这几行，其余
+# （ServerName/ServerAlias、DocumentRoot、<Directory>、重写、安全头、日志）完全一样：
+#
+#   # httpd.conf 里（phpstudy 自带这个模块）
+#   LoadModule fcgid_module modules/mod_fcgid.so
+#
+#   # <VirtualHost> 里
+#   FcgidInitialEnv PHPRC "D:/phpstudy_pro/Extensions/php/php-8.4.2-nts-Win32-vs17-x64"
+#   AddHandler fcgid-script .php
+#   FcgidWrapper "D:/phpstudy_pro/Extensions/php/php-8.4.2-nts-Win32-vs17-x64/php-cgi.exe" .php
+#
+# <Directory> 段里还需要 `Options ExecCGI`（模块方式不需要）：
+#
+#   Options -Indexes -MultiViews +FollowSymLinks +ExecCGI
+#
+# ⚠ 升级 PHP 后目录名会变，`PHPRC` 与 `FcgidWrapper` 两行必须**同时**改。路径写错的
+#   表现是每个请求都 500，错误日志里写 FcgidWrapper 找不到文件。同理，上面日志与
+#   证书段里的 `Extensions/Apache2.4.xx` 也要跟当前 Apache 版本目录一致。
+#
+# ⚠ fcgid 不保证把 `HTTPS` 传给 PHP，但应用不依赖它：会话 Cookie 的 `Secure` 标志
+#   由 `APP_URL` 是否以 https 开头决定（SessionManager::cookieSecure()）。所以
+#   `APP_URL` 必须是 https，`TRUST_PROXY` 仍保持 **false**。

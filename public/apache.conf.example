@@ -1,0 +1,144 @@
+# ===========================================================================
+# MCSOG ID —— Apache 虚拟主机（反向代理到 PHP-FPM）
+# ===========================================================================
+#
+# Apache 终止 TLS，并把所有 PHP 请求反向代理给 php-fpm（`mod_proxy_fcgi`），
+# 静态资源由 Apache 自己返回。请替换：
+#
+#   id.example.com          你的主域名
+#   /var/www/idp            项目部署目录
+#   127.0.0.1:9000          你的 php-fpm socket/端口
+#
+# 这个形态下有两件事决定成败：
+#
+#   1. 反代之后 PHP 永远看不到 `HTTPS=on`，所以 Apache 必须转发协议
+#      （`RequestHeader set X-Forwarded-Proto`），并且应用必须信任它：
+#      在 .env 里设 `TRUST_PROXY=true`。否则审计日志与限流器看到的都是
+#      代理这一台机器 —— 所有用户共用同一个限流桶。
+#   2. `ProxyPreserveHost On` 保留原始 Host 头，应用依赖它做与 Cookie 域相对的
+#      跳转，以及 CSRF 的 `Origin` 校验。
+#
+# 关于 .htaccess：本 vhost 自己完成前端控制器重写，所以 `AllowOverride None`
+# 是正确的（也略快）。如果你更想保留 `public/.htaccess`，删掉下面的
+# `<IfModule mod_rewrite>` 段即可。
+
+<VirtualHost *:80>
+    ServerName id.example.com
+
+    # ACME 校验必须留在 http 上。
+    <IfModule mod_alias.c>
+        Alias /.well-known/acme-challenge/ /var/www/letsencrypt/.well-known/acme-challenge/
+    </IfModule>
+    <Directory /var/www/letsencrypt>
+        Require all granted
+    </Directory>
+
+    RewriteEngine On
+    RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+    RewriteRule ^/?(.*) https://%{SERVER_NAME}/$1 [R=301,L]
+</VirtualHost>
+
+<VirtualHost *:443>
+    ServerName id.example.com
+
+    DocumentRoot /var/www/idp/public
+    DirectoryIndex index.php
+
+    SSLEngine on
+    SSLCertificateFile      /etc/letsencrypt/live/id.example.com/fullchain.pem
+    SSLCertificateKeyFile   /etc/letsencrypt/live/id.example.com/privkey.pem
+
+    # --- 反向代理 ---------------------------------------------------------
+    # 保留访客的 Host；告诉应用请求是走 https 进来的。
+    ProxyPreserveHost On
+    ProxyRequests Off
+    RequestHeader set X-Forwarded-Proto "https"
+    # 覆盖/移除客户端可能伪造的代理 IP 头，避免开启 TRUST_PROXY=true 后被绕过限流
+    # 或污染审计日志。若前方还有受信任的 CDN（如 Cloudflare），请配合 mod_remoteip
+    # 仅信任 CDN 网段，不要直接放行客户端传入的 CF-Connecting-IP / X-Forwarded-For。
+    RequestHeader unset CF-Connecting-IP
+    RequestHeader unset X-Real-IP
+    RequestHeader unset X-Forwarded-For
+    SetEnvIf Remote_Addr "^(.*)$" CLIENT_IP=$1
+    RequestHeader set X-Forwarded-For "%{CLIENT_IP}e"
+    RequestHeader set X-Real-IP "%{CLIENT_IP}e"
+
+    # 所有 .php 请求交给 php-fpm。
+    <IfModule mod_proxy_fcgi.c>
+        # Debian/Ubuntu：socket（按实际的 PHP 版本调整）
+        # ProxyPassMatch "^/(.*\.php)(/.*)?$" "unix:/run/php/php8.2-fpm.sock|fcgi://localhost/var/www/idp/public/"
+        # TCP 方式
+        ProxyPassMatch "^/(.*\.php)(/.*)?$" "fcgi://127.0.0.1:9000/var/www/idp/public/"
+    </IfModule>
+
+    # --- 前端控制器 -------------------------------------------------------
+    <Directory /var/www/idp/public>
+        Require all granted
+        AllowOverride None
+        Options -Indexes -MultiViews
+
+        <IfModule mod_rewrite.c>
+            RewriteEngine On
+            # 真实存在的文件（静态资源、install.php 等）原样返回。
+            RewriteCond %{REQUEST_FILENAME} -f [OR]
+            RewriteCond %{REQUEST_FILENAME} -d
+            RewriteRule ^ - [L]
+            # 其余全部交给 index.php 处理的路由。
+            RewriteRule ^ index.php [L]
+        </IfModule>
+    </Directory>
+
+    # 绝不暴露点文件、应用代码或 storage 目录。
+    <FilesMatch "^\.|\.(sql|md|json\.example)$">
+        Require all denied
+    </FilesMatch>
+    RedirectMatch 404 ^/(src|views|database|docs|storage)(/|$)
+
+    # --- 静态资源 ---------------------------------------------------------
+    <Location /assets/>
+        # 由 Apache 返回，不会打到 php-fpm。
+        Header set Cache-Control "public, max-age=86400"
+        # 前端包没有构建步骤、文件名也不带哈希，缓存太久会让部署后仍返回旧页面。
+        # 如需避免，可在引用后面加查询参数（\?v=2）或缩短这里的时长。
+        <IfModule mod_deflate.c>
+            AddOutputFilterByType DEFLATE text/css application/javascript
+        </IfModule>
+    </Location>
+
+    # --- 安全响应头 -------------------------------------------------------
+    # CSP 里有两处刻意的例外：
+    #   1. `script-src 'unsafe-eval'`：前端使用无构建的 `vue.global.prod.js`
+    #      在浏览器运行时编译模板（底层调用 `new Function()`），去掉它会导致所有 Vue 页面失效；
+    #   2. `style-src 'unsafe-inline'`：Element Plus 会在组件上输出内联 `style="…"` 属性。
+    <IfModule mod_headers.c>
+        Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
+        Header always set X-Content-Type-Options "nosniff"
+        Header always set X-Frame-Options "DENY"
+        Header always set Referrer-Policy "strict-origin-when-cross-origin"
+        Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval' https://jsd.onmicrosoft.cn; style-src 'self' 'unsafe-inline' https://jsd.onmicrosoft.cn; img-src 'self' data: https:; font-src 'self' data: https://jsd.onmicrosoft.cn; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        Header always unset X-Powered-By
+    </IfModule>
+
+    ErrorLog  ${APACHE_LOG_DIR}/mcsog-idp-error.log
+    CustomLog ${APACHE_LOG_DIR}/mcsog-idp-access.log combined
+</VirtualHost>
+
+# ---------------------------------------------------------------------------
+# 备注
+# ---------------------------------------------------------------------------
+#
+# * 只需启用一次：a2enmod ssl headers rewrite proxy proxy_fcgi setenvif
+#  （Windows 上是在 httpd.conf 里打开同样的模块。）
+#
+# * 如果 `/admin` 这类路径返回 404 而不是走到前端控制器，可把上面的
+#   `<IfModule mod_rewrite>` 段换成更简单的写法（Apache 2.4）：
+#
+#       FallbackResource /index.php
+#
+#   两种写法都能配合 `ProxyPassMatch`；`FallbackResource` 不需要 mod_rewrite。
+#
+# * `.well-known/*` 与 `/oauth/*` 不能被前置代理缓存：应用自己会发 Cache-Control，
+#   但如果你在前面加了 CDN，请把这些路径排除掉。
+#
+# * 本 vhost 无需读取 `.env`、`storage/` 或 `database/` —— 让它们留在站点根目录
+#   之外（现状即是如此：只暴露 `public/`）。
