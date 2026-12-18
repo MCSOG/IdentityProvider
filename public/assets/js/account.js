@@ -347,7 +347,6 @@
         this.busy.password = true;
         const res = await IdP.post('/account/api/password', {
           current_password: this.passwords.current,
-          this.canResetWithoutCurrent = false;
           new_password: this.passwords.next,
           new_password_confirm: this.passwords.confirm
         });
@@ -355,6 +354,7 @@
         if (IdP.notify(res, '密码已更新。')) {
           this.passwords = { current: '', next: '', confirm: '' };
           this.user.has_password = true;
+          this.canResetWithoutCurrent = false;
         }
       },
 

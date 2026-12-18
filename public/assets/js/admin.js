@@ -227,7 +227,9 @@
       },
       async review(row, action) {
         const res = await IdP.post('/admin/api/apps/review', {
-          id: row.id,,
+          id: row.id,
+          action: action,
+          note: this.reviewNotes[row.id] || '',
           config_hash: row.config_hash || ''
         });
         if (IdP.notify(res, action === 'approve' ? '应用已通过审核。' : '应用已驳回。')) {
@@ -262,8 +264,6 @@
           this.providerForm.provider_key = key;
           this.providerKeyAuto = true;
         }
-        if (!preset.auth_params) this.providerForm.auth_params = '';
-        if (!this.providerForm.provider_key) this.providerForm.provider_key = key;
       },
       async createProvider() {
         this.busy.provider = true;
@@ -286,6 +286,20 @@
           provider_key: row.provider_key,
           display_name: row.display_name || '',
           logo_url: row.logo_url || '',
+          auth_url: row.auth_url || '',
+          token_url: row.token_url || '',
+          userinfo_url: row.userinfo_url || '',
+          client_id: row.client_id || '',
+          client_secret: '',
+          scope: row.scope || '',
+          redirect_uri: row.redirect_uri || '',
+          auth_params: row.auth_params || '',
+          user_id_field: row.user_id_field || '',
+          email_field: row.email_field || '',
+          name_field: row.name_field || ''
+        };
+        this.providerEditOpen = true;
+      },
       closeProviderEdit() {
         if (this.providerEditForm) {
           this.providerEditForm.client_secret = '';
@@ -316,20 +330,6 @@
         // 密钥字段从不预填，所以空值不能被当成“清除密钥”。
         if (IdP.notify(res, '提供商已更新。')) {
           this.providerEditForm.client_secret = '';
-          token_url: f.token_url,
-          userinfo_url: f.userinfo_url,
-          client_id: f.client_id,
-          client_secret: f.client_secret,
-          scope: f.scope,
-          redirect_uri: f.redirect_uri,
-          auth_params: f.auth_params,
-          user_id_field: f.user_id_field,
-          email_field: f.email_field,
-          name_field: f.name_field
-        });
-        this.busy.provider = false;
-        // 密钥字段从不预填，所以空值不能被当成“清除密钥”。
-        if (IdP.notify(res, '提供商已更新。')) {
           this.providerEditOpen = false;
           this.loadProviders();
         }

@@ -280,8 +280,7 @@
           this.qq.secondsLeft = Math.max(0, Math.round((this.qq.expiresAt - Date.now()) / 1000));
           // The server would answer `expired` on the next poll; ending it here
           // keeps a dead code from being read off the screen. The panel stays
-        this.pollAttemptId += 1;
-        if (this.pollTimer) clearTimeout comes back.
+          // visible so the button comes back.
           if (this.qq.secondsLeft <= 0) {
             this.stopPolling();
             this.stopCountdown();
@@ -296,7 +295,8 @@
       },
 
       stopPolling() {
-        if (this.pollTimer) clearInterval(this.pollTimer);
+        this.pollAttemptId += 1;
+        if (this.pollTimer) clearTimeout(this.pollTimer);
         this.pollTimer = null;
       },
 
